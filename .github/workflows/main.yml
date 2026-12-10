@@ -1,0 +1,101 @@
+
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Localizar proyecto
+        id: find
+        shell: bash
+        run: |
+          set -e
+
+          f=$(find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) \
+            -not -path '*/build/*' \
+            -not -path '*/.gradle/*' \
+            -not -path '*/node_modules/*' | head -1)
+
+          if [ -z "$f" ]; then
+            echo "::error::No se encontró el proyecto Android"
+            ls -la
+            exit 1
+          fi
+
+          DIR=$(dirname "$f")
+
+          if [ ! -f "$DIR/app/build.gradle.kts" ] && [ ! -f "$DIR/app/build.gradle" ]; then
+            echo "::error::No se encontró el módulo app"
+            exit 1
+          fi
+
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Proyecto encontrado: $DIR"
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar componentes Android
+        run: |
+          sdkmanager --install "platform-tools"
+          sdkmanager --install "platforms;android-35"
+          sdkmanager --install "build-tools;35.0.0"
+          yes | sdkmanager --licenses || true
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Comprobar Gradle
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          gradle --version
+          gradle tasks --no-daemon
+
+      - name: Compilar APK
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          gradle clean :app:assembleDebug \
+            --no-daemon \
+            --stacktrace
+
+      - name: Comprobar APK
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "::error::No se ha generado el APK"
+            find app/build/outputs -type f || true
+            exit 1
+          fi
+
+          echo "APK generado correctamente"
+          ls -lh "$APK"
+
+      - name: Descargar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VidaContigo-APK
+          path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
